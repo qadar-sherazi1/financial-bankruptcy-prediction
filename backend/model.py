@@ -1,5 +1,7 @@
-import joblib
+import os
+import urllib.request
 from pathlib import Path
+import joblib
 
 # Locate the saved model
 MODEL_PATH = (
@@ -8,7 +10,51 @@ MODEL_PATH = (
     / "best_bankruptcy_model.joblib"
 )
 
-# Load the model once when the backend starts
+# Replace this URL with your actual published GitHub Release asset URL
+DEFAULT_MODEL_URL = (
+    "https://github.com/qadar-sherazi1/financial-bankruptcy-prediction/"
+    "releases/download/v1.0.0/best_bankruptcy_model.joblib"
+)
+
+
+def _ensure_model_file(model_path: Path) -> Path:
+    if model_path.exists() and model_path.stat().st_size > 0:
+        return model_path
+
+    model_url = os.getenv("MODEL_DOWNLOAD_URL", DEFAULT_MODEL_URL).strip()
+    if not model_url:
+        raise FileNotFoundError(
+            f"Model file not found at {model_path} and no MODEL_DOWNLOAD_URL is configured."
+        )
+
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = model_path.with_suffix(".joblib.part")
+
+    try:
+        req = urllib.request.Request(
+            model_url,
+            headers={"User-Agent": "financial-bankruptcy-prediction-backend"},
+        )
+        with urllib.request.urlopen(req, timeout=300) as response, open(temp_path, "wb") as out_file:
+            while True:
+                chunk = response.read(1024 * 1024)  # 1 MB chunks
+                if not chunk:
+                    break
+                out_file.write(chunk)
+
+        temp_path.replace(model_path)
+    except Exception as exc:
+        if temp_path.exists():
+            temp_path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Failed to download model from GitHub Release ({model_url}): {exc}"
+        ) from exc
+
+    return model_path
+
+
+# Ensure the model file is present, then load it once when the backend starts
+_ensure_model_file(MODEL_PATH)
 artifact = joblib.load(MODEL_PATH)
 
 model = artifact["model"]
